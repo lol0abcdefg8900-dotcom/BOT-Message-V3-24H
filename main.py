@@ -1,83 +1,94 @@
 import discord
 from discord import app_commands
-from discord.ext import commands, tasks
+from discord.ext import commands
+from discord.ui import View, ChannelSelect
 import os
-from dotenv import load_dotenv
-import itertools
 
-# โหลดค่าจากไฟล์ .env
-load_dotenv()
-
+# ==========================================
+# 1. การตั้งค่าพื้นฐานและดึงค่าจาก Environment
+# ==========================================
 TOKEN = os.getenv('DISCORD_TOKEN')
 MY_SERVER_ID = int(os.getenv('SERVER_ID'))
-
-# รายชื่อข้อความสลับไปมา
-status_messages = itertools.cycle([
-    "By Thong",
-    "ระบบนี้อ้ายว่าดี",
-    "Online 24/7 🚀"
-])
+WELCOME_CHANNEL_ID = os.getenv('WELCOME_CHANNEL_ID') # ID ห้องต้อนรับ
 
 class MyBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
-        intents.message_content = True
+        intents.message_content = True  # สำหรับระบบข้อความ
+        intents.members = True          # สำหรับระบบต้อนรับ (สำคัญมาก!)
         super().__init__(command_prefix="!", intents=intents)
 
     async def setup_hook(self):
+        # ซิงค์ Slash Command ไปยังเซิร์ฟเวอร์ที่กำหนด
         guild = discord.Object(id=MY_SERVER_ID)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
-        self.change_status.start()
-
-    @tasks.loop(seconds=10)
-    async def change_status(self):
-        new_msg = next(status_messages)
-        await self.change_presence(
-            status=discord.Status.dnd, 
-            activity=discord.Game(name=new_msg)
-        )
-
-    @change_status.before_loop
-    async def before_change_status(self):
-        await self.wait_until_ready()
 
 bot = MyBot()
 
 @bot.event
 async def on_ready():
-    print(f'✅ ล็อกอินสำเร็จ: {bot.user.name} | สถานะ: DND')
+    print(f'--- บอทออนไลน์แล้ว ---')
+    print(f'ชื่อบอท: {bot.user.name}')
+    print(f'ระบบที่พร้อมใช้งาน: บอทข้อความ, บอทต้อนรับ')
+    print(f'----------------------')
 
-# --- แก้ไขคำสั่ง /say ให้ตอบสนองเร็วขึ้นและเว้นบรรทัดได้ ---
-@bot.tree.command(name="say", description="ส่งข้อความแบบเว้นบรรทัดได้ไปยังช่องที่เลือก")
-@app_commands.describe(message="ใส่ข้อความ (กด Shift + Enter เพื่อเว้นบรรทัด)")
-async def say(interaction: discord.Interaction, message: str):
-    # แก้ไขปัญหาบอทไม่ตอบสนองด้วยการ "คิดแป๊บนึงนะ" (Defer)
-    # ephemeral=True ทำให้เมนูนี้เห็นแค่คนใช้คำสั่ง
-    
-    view = discord.ui.View()
-    select = discord.ui.ChannelSelect(
-        placeholder="เลือกช่องที่ต้องการส่งข้อความ...",
+# ==========================================
+# 2. ส่วนของระบบข้อความ (Channel Selector & /say)
+# ==========================================
+
+class ChannelSelector(View):
+    def __init__(self, message_to_send: str):
+        super().__init__(timeout=60)
+        self.message_to_send = message_to_send
+
+    @discord.ui.select(
+        cls=ChannelSelect, 
+        placeholder="เลือกช่องที่ต้องการส่งข้อความ...", 
+        min_values=1, 
+        max_values=25,
         channel_types=[discord.ChannelType.text]
     )
+    async def select_callback(self, interaction: discord.Interaction, select: ChannelSelect):
+        await interaction.response.edit_message(content="⌛ กำลังดำเนินการ...", view=None)
+        sent_count = 0
+        for partial_channel in select.values:
+            channel = interaction.guild.get_channel(partial_channel.id)
+            if channel:
+                try:
+                    await channel.send(self.message_to_send)
+                    sent_count += 1
+                except: pass
+        await interaction.followup.send(f"✅ ส่งสำเร็จ {sent_count} ช่อง", ephemeral=True)
 
-    async def select_callback(select_interaction: discord.Interaction):
-        # บอก Discord ว่ากำลังประมวลผล (ป้องกัน Interaction Failed)
-        await select_interaction.response.defer(ephemeral=True)
-        
-        selected_channel = select.values[0]
-        try:
-            # ส่งข้อความ (รองรับการเว้นบรรทัดที่พิมพ์มาโดยตรง)
-            await selected_channel.send(message)
+@bot.tree.command(name="say", description="ส่งข้อความไปยังช่องที่เลือก")
+@app_commands.describe(message="ข้อความที่จะส่ง")
+async def say(interaction: discord.Interaction, message: str):
+    view = ChannelSelector(message_to_send=message)
+    await interaction.response.send_message(f"📩 เตรียมส่ง: {message}", view=view, ephemeral=True)
+
+# ==========================================
+# 3. ส่วนของระบบยินดีต้อนรับ (Welcome System)
+# ==========================================
+
+@bot.event
+async def on_member_join(member):
+    # ตรวจสอบว่าตั้งค่า ID ห้องต้อนรับไว้หรือไม่
+    if WELCOME_CHANNEL_ID:
+        channel = bot.get_channel(int(WELCOME_CHANNEL_ID))
+        if channel:
+            # สร้างข้อความต้อนรับแบบสวยๆ (Embed)
+            embed = discord.Embed(
+                title="✨ ยินดีต้อนรับสมาชิกใหม่!",
+                description=f"สวัสดีคุณ {member.mention} ยินดีต้อนรับเข้าสู่เซิร์ฟเวอร์ของเราครับ!",
+                color=discord.Color.blue()
+            )
+            embed.set_thumbnail(url=member.display_avatar.url)
+            embed.set_footer(text=f"สมาชิกคนที่ {len(member.guild.members)}")
             
-            # ตอบกลับว่าส่งเสร็จแล้ว
-            await select_interaction.followup.send(f"✅ ส่งข้อความไปที่ {selected_channel.mention} เรียบร้อย!", ephemeral=True)
-        except Exception as e:
-            await select_interaction.followup.send(f"❌ เกิดข้อผิดพลาด: {e}", ephemeral=True)
+            await channel.send(embed=embed)
 
-    select.callback = select_callback
-    view.add_item(select)
-
-    await interaction.response.send_message("📌 กรุณาเลือกช่องที่จะให้บอทส่งข้อความ:", view=view, ephemeral=True)
-
+# ==========================================
+# 4. สั่งรันบอท
+# ==========================================
 bot.run(TOKEN)
