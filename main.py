@@ -13,8 +13,8 @@ MY_SERVER_ID = int(os.getenv('SERVER_ID'))
 
 # รายชื่อข้อความที่จะให้สลับไปมา (แก้ไขข้อความในนี้ได้เลย)
 status_messages = itertools.cycle([
-    "ระบบต่างๆ By Yhong",
-    "ถ้าคุณชอบบอทนี้เราคือทีมเดียวกัน Thong 888",
+    "ระบบต่างๆ By Thong",
+    "ถ้าคุณชอบบอทนี้เราคือทีมเดียวกัน",
     "Online 24/7 🚀"
 ])
 
@@ -35,7 +35,7 @@ class MyBot(commands.Bot):
         self.change_status.start()
 
     # ระบบ Loop สลับข้อความทุกๆ 10 วินาที
-    @tasks.loop(seconds=10)
+    @tasks.loop(seconds=5)
     async def change_status(self):
         new_msg = next(status_messages)
         # เปลี่ยนสถานะ: จุดสีแดง (dnd) และ ข้อความ (Game)
